@@ -1,0 +1,215 @@
+{
+  "name": "ATS hiring signals — daily new-roles digest (Apify + Slack)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "b1c0a1d2-0001-4a01-9a01-000000000001",
+      "name": "Every morning 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Companies to watch: a domain, a career page URL, or an ATS slug.\n// Workday needs the explicit form, e.g.\n// { dom: 'salesforce.com', provider: 'workday', token: 'salesforce.wd12.External_Career_Site' }\nconst companies = [\n  'stripe.com',\n  'figma.com',\n  'linear.app',\n  { dom: 'salesforce.com', provider: 'workday', token: 'salesforce.wd12.External_Career_Site' },\n];\n\nreturn [\n  {\n    json: {\n      simple: companies.filter((c) => typeof c === 'string'),\n      advanced: companies.filter((c) => typeof c !== 'string').map((c) => ({\n        domain: c.dom,\n        provider: c.provider,\n        token: c.token,\n      })),\n    },\n  },\n];\n"
+      },
+      "id": "b1c0a1d2-0002-4a02-9a02-000000000002",
+      "name": "Watchlist",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/splee73~company-jobs-api/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ companies: $json.simple, companiesAdvanced: $json.advanced, newOnly: true, postedWithinDays: 30, maxJobsPerCompany: 500 }) }}",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "b1c0a1d2-0003-4a03-9a03-000000000003",
+      "name": "Run Apify job collector (newOnly)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -60,
+        0
+      ],
+      "notes": "Create an HTTP Header Auth credential named Apify: Name = Authorization, Value = Bearer <APIFY_API_TOKEN>. The Actor keeps its own memory in a named key-value store, so newOnly returns only roles that were not open in the previous run."
+    },
+    {
+      "parameters": {
+        "jsCode": "// The Actor returns a flat array of job records (only the newly opened ones).\n// Turn it into one Slack-ready digest, grouped by company and department.\nconst jobs = $input.all().map((i) => i.json).flat();\n\nif (!jobs.length || (jobs.length === 1 && jobs[0].error)) {\n  return [{ json: { count: 0, text: '' } }];\n}\n\nconst byCompany = new Map();\nfor (const job of jobs) {\n  const company = job.company || job.companyDomain || 'Unknown';\n  const department = job.department || 'Unspecified';\n  if (!byCompany.has(company)) byCompany.set(company, new Map());\n  const departments = byCompany.get(company);\n  if (!departments.has(department)) departments.set(department, []);\n  departments.get(department).push(job);\n}\n\nconst lines = [];\nfor (const [company, departments] of [...byCompany.entries()].sort((a, b) => b[1].size - a[1].size)) {\n  let total = 0;\n  for (const roles of departments.values()) total += roles.length;\n  lines.push(`*${company}* — ${total} new role${total === 1 ? '' : 's'}`);\n  for (const [department, roles] of [...departments.entries()].sort((a, b) => b[1].length - a[1].length)) {\n    const titles = roles.slice(0, 3).map((r) => r.title).filter(Boolean).join(' · ');\n    const more = roles.length > 3 ? ` +${roles.length - 3} more` : '';\n    lines.push(`   • ${department}: ${titles}${more}`);\n  }\n}\n\nreturn [\n  {\n    json: {\n      count: jobs.length,\n      text: `:mag: *New roles on your watchlist* (${jobs.length} in the last run)\\n${lines.join('\\n')}`,\n    },\n  },\n];\n"
+      },
+      "id": "b1c0a1d2-0004-4a04-9a04-000000000004",
+      "name": "Build digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        140,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1c0a1d2-0005-4a05-9a05-000000000005",
+      "name": "Anything new?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        340,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#hiring-signals"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "b1c0a1d2-0006-4a06-9a06-000000000006",
+      "name": "Post to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        -100
+      ],
+      "notes": "Pick your Slack credential and channel. Swap this node for Gmail, Notion or a webhook if you prefer."
+    },
+    {
+      "parameters": {},
+      "id": "b1c0a1d2-0007-4a07-9a07-000000000007",
+      "name": "Nothing new today",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        560,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Every morning 08:00": {
+      "main": [
+        [
+          {
+            "node": "Watchlist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Watchlist": {
+      "main": [
+        [
+          {
+            "node": "Run Apify job collector (newOnly)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Apify job collector (newOnly)": {
+      "main": [
+        [
+          {
+            "node": "Build digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest": {
+      "main": [
+        [
+          {
+            "node": "Anything new?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything new?": {
+      "main": [
+        [
+          {
+            "node": "Post to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Nothing new today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "ats-hiring-signals-template"
+  },
+  "tags": []
+}

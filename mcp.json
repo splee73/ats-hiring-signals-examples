@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "apify-company-jobs": {
+      "url": "https://mcp.apify.com?tools=splee73/company-jobs-api",
+      "headers": {
+        "Authorization": "Bearer <APIFY_API_TOKEN>"
+      }
+    },
+    "apify-ats-hiring-signals": {
+      "url": "https://mcp.apify.com?tools=splee73/ats-hiring-signals-monitor",
+      "headers": {
+        "Authorization": "Bearer <APIFY_API_TOKEN>"
+      }
+    }
+  }
+}
